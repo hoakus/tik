@@ -505,3 +505,183 @@ func TestDetectFormats_AmbiguousDate(t *testing.T) {
 		t.Errorf("ambiguous date '01/02/2006' test failed:\n     got: %d unique interpretations\n     expected: at least 2", len(uniqueDates))
 	}
 }
+
+func TestDetectSharedFormats(t *testing.T) {
+	tests := []struct {
+		name          string
+		inputs        []string
+		wantError     bool
+		minMatches    int
+		expectedNames []string // some names we expect to find
+	}{
+		{
+			name:       "Empty input slice",
+			inputs:     []string{},
+			wantError:  false,
+			minMatches: 0,
+		},
+		{
+			name:       "Single input",
+			inputs:     []string{"2024-10-17"},
+			wantError:  false,
+			minMatches: 1,
+		},
+		{
+			name: "Multiple inputs with shared ISO format",
+			inputs: []string{
+				"2024-10-17",
+				"2024-10-18",
+				"2024-10-19",
+			},
+			wantError:     false,
+			minMatches:    1,
+			expectedNames: []string{"YYYY-MM-DD Date Only", "ISO8601 Date Only"},
+		},
+		{
+			name: "Multiple RFC3339 timestamps",
+			inputs: []string{
+				"2024-10-17T15:30:45Z",
+				"2024-10-18T16:45:30Z",
+			},
+			wantError:  false,
+			minMatches: 1,
+		},
+		{
+			name: "Mixed formats with some overlap",
+			inputs: []string{
+				"2024-10-17",
+				"2024/10/18", // Different separator but same order
+			},
+			wantError:  true, // No shared formats due to separator difference
+			minMatches: 0,
+		},
+		{
+			name: "No shared formats",
+			inputs: []string{
+				"2024-10-17",           // Dash-separated
+				"17.10.2024",           // Dot-separated, different order
+				"Oct 17, 2024",         // Human readable
+			},
+			wantError: true, // Should error when no formats are shared
+		},
+		{
+			name: "One unparseable input",
+			inputs: []string{
+				"2024-10-17",
+				"invalid-date",
+			},
+			wantError: true,
+		},
+		{
+			name: "All unparseable inputs",
+			inputs: []string{
+				"not-a-date",
+				"also-not-a-date",
+			},
+			wantError: true,
+		},
+		{
+			name: "Same format different dates",
+			inputs: []string{
+				"2024-10-17 15:30:45",
+				"2023-01-01 12:00:00",
+				"2025-12-31 23:59:59",
+			},
+			wantError:     false,
+			minMatches:    1,
+			expectedNames: []string{"YYYY-MM-DD DateTime"},
+		},
+		{
+			name: "Time only - shared format",
+			inputs: []string{
+				"15:30:45",
+				"08:15:22",
+				"23:59:59",
+			},
+			wantError:     false,
+			minMatches:    1,
+			expectedNames: []string{"24-Hour Time with Seconds"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			matches, err := DetectSharedFormats(tt.inputs)
+
+			// Check error expectation
+			if tt.wantError && err == nil {
+				t.Errorf("%s failed:\n     expected error but got none", tt.name)
+			}
+			if !tt.wantError && err != nil {
+				t.Errorf("%s failed:\n     unexpected error: %v", tt.name, err)
+			}
+
+			// Check number of matches
+			if !tt.wantError && len(matches) < tt.minMatches {
+				t.Errorf("%s failed:\n     got: %d matches\n     expected: at least %d", tt.name, len(matches), tt.minMatches)
+			}
+
+			// Check for expected names
+			if len(tt.expectedNames) > 0 {
+				foundNames := make(map[string]bool)
+				for _, match := range matches {
+					foundNames[match.Name] = true
+				}
+				for _, expectedName := range tt.expectedNames {
+					if !foundNames[expectedName] {
+						t.Errorf("%s failed:\n     expected to find format name: %s", tt.name, expectedName)
+						t.Logf("     available formats: %v", getFormatNames(matches))
+					}
+				}
+			}
+
+			// Verify all matches have required fields
+			for i, match := range matches {
+				if match.Format == "" {
+					t.Errorf("%s failed:\n     match %d has empty Format field", tt.name, i)
+				}
+				if match.Name == "" {
+					t.Errorf("%s failed:\n     match %d has empty Name field", tt.name, i)
+				}
+			}
+		})
+	}
+}
+
+func TestDetectSharedFormats_VerifyParsing(t *testing.T) {
+	// Test that shared formats can actually parse all inputs correctly
+	inputs := []string{
+		"2024-10-17",
+		"2024-10-18",
+		"2024-10-19",
+	}
+
+	matches, err := DetectSharedFormats(inputs)
+	if err != nil {
+		t.Fatalf("DetectSharedFormats() unexpected error: %v", err)
+	}
+
+	if len(matches) == 0 {
+		t.Fatal("DetectSharedFormats() returned no matches")
+	}
+
+	// For each shared format, verify it can parse all inputs
+	for _, match := range matches {
+		for _, input := range inputs {
+			_, parseErr := time.Parse(match.Format, input)
+			if parseErr != nil {
+				t.Errorf("shared format '%s' (%s) failed to parse input '%s': %v",
+					match.Name, match.Format, input, parseErr)
+			}
+		}
+	}
+}
+
+// Helper function to extract format names from matches
+func getFormatNames(matches []FormatMatch) []string {
+	names := make([]string, len(matches))
+	for i, m := range matches {
+		names[i] = m.Name
+	}
+	return names
+}

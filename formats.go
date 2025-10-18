@@ -1,9 +1,14 @@
 package tik
 
 import (
+	"fmt"
 	"strings"
 	"time"
 )
+
+// *****************************************************************************
+// ============================== FORMAT STRUCTS ===============================
+// *****************************************************************************
 
 // DateFormats groups variations of a date pattern
 type DateFormats struct {
@@ -150,6 +155,10 @@ type FormatsType struct {
 	Log     LogFormats
 	Time    TimeFormats
 }
+
+// *****************************************************************************
+// ============================== DEFINE FORMATS ===============================
+// *****************************************************************************
 
 // Format provides organized access to common date/time format strings.
 // Use with time.Format() or time.Parse().
@@ -366,6 +375,10 @@ var Format = FormatsType{
 	},
 }
 
+// *****************************************************************************
+// ============================== DETECT FORMATS ===============================
+// *****************************************************************************
+
 // FormatMatch represents a successful parse result
 type FormatMatch struct {
 	Format      string    // The format string used (e.g., "2006-01-02")
@@ -373,7 +386,57 @@ type FormatMatch struct {
 	ParsedValue time.Time // The parsed time value
 }
 
-// DetectFormats attempts to detect all possible time formats for the given input string.
+// DetectSharedFormats attempts to find formats that can successfully parse
+// all of the given input strings. If no shared matches are found, or if any
+// one inputs has no parsable formats, an error is returned
+func DetectSharedFormats(inputs []string) ([]FormatMatch, error) {
+	if len(inputs) == 0 {
+		return nil, nil
+	}
+
+	// Get formats for first input as starting candidates
+	sharedFormats, err := DetectFormats(inputs[0])
+	if err != nil {
+		return nil, err
+	}
+
+	// For each remaining input, keep only formats that work for it too
+	for i := 1; i < len(inputs); i++ {
+		// Get parsable formats for current input
+		possibleFormats, err := DetectFormats(inputs[i])
+		if err != nil {
+			return nil, err
+		}
+
+		// Create map for O(1) lookup
+		formatSet := make(map[string]bool)
+		for _, f := range possibleFormats {
+			formatSet[f.Format] = true
+		}
+
+		// Filter sharedFormats to only keep formats that exist in current input
+		filtered := make([]FormatMatch, 0, len(sharedFormats))
+		for _, f := range sharedFormats {
+			// Check formats from sharedInputs against parsable
+			// formats for the current input
+			if formatSet[f.Format] {
+				filtered = append(filtered, f)
+			}
+		}
+
+		// Update sharedFormats to only the formats we found in common
+		sharedFormats = filtered
+
+		// Early exit if no shared formats remain
+		if len(sharedFormats) == 0 {
+			return nil, fmt.Errorf("tik | no common parsable across %d input values", len(inputs))
+		}
+	}
+
+	return sharedFormats, nil
+}
+
+// DetectFormats attempts to detect all possible time formats for the given string.
 // Returns a slice of FormatMatch containing all formats that successfully parse the input.
 // Returns an error only if no formats match at all.
 func DetectFormats(input string) ([]FormatMatch, error) {
@@ -571,7 +634,7 @@ func DetectFormats(input string) ([]FormatMatch, error) {
 	return matches, nil
 }
 
-// DetectFormat is a convenience function that returns only the first matching format.
+// DetectFormat is a convenience function that returns first matching format.
 // Use DetectFormats if you need to see all possible interpretations.
 func DetectFirstParsableFormat(input string) (string, error) {
 	matches, err := DetectFormats(input)
